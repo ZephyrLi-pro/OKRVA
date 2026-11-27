@@ -237,6 +237,9 @@ class Deployment:
         for name,installed in [('wait-ready.py','okrva-wait-ready.py'),('wait-gesture-ready.py','okrva-wait-gesture-ready.py'),
             ('clear-conversation-history.py','okrva-clear-conversation-history.py'),('finalize-recording.py','okrva-finalize-recording.py')]:
             self.copy_user(source/'deploy/helpers'/name,self.home/'.local/libexec'/installed,0o644)
+        for name in ('bridge.py', 'draw_board.py'):
+            self.copy_user(source/'multimodal-whiteboard'/name,self.home/'.local/lib/okrva-whiteboard'/name,0o644)
+        self.copy_user(source/'deploy/helpers/open-whiteboard.sh',self.home/'.local/bin/okrva-whiteboard',0o755)
         self.copy_user(source/'deploy/helpers/start-smallk.sh',self.home/'.local/bin/okrva-smallk',0o755)
         self.copy_user(source/'deploy/helpers/record-k1.sh',self.home/'record-k1.sh',0o755)
         self.configure(release,discover_camera(self.c.camera))
@@ -281,13 +284,33 @@ class Deployment:
             '[D-BUS Service]\nName=org.ukui.kylin_aiassistant\nExec=/usr/bin/kylin-aiassistant --silence\nSystemdService=okrva-aiassistant.service\n')
         desktop=(release/'deploy/templates/kylin-aiassistant.desktop.in').read_text().replace('@HOME@',str(self.home))
         self.managed(self.home/'.local/share/applications/kylin-aiassistant.desktop',desktop)
+        desktop=(release/'deploy/templates/okrva-whiteboard.desktop.in').read_text().replace('@HOME@',str(self.home))
+        self.managed(self.home/'.local/share/applications/okrva-whiteboard.desktop',desktop)
         self.managed(self.home/'.local/share/applications/riscv-ai-reader.desktop',
             (release/'riscv-ai-adapter/tools/reading/packaging/riscv-ai-reader.desktop').read_text())
         self.managed(self.home/'.config/autostart/okrva-smallk.desktop',
             '[Desktop Entry]\nType=Application\nName=面向IRSC-V的多模态智能终端系统（小K）\nExec=systemctl --user start okrva-aiassistant.service\nX-GNOME-Autostart-enabled=true\n')
         self.state.update(camera=camera,ppt=str(ppt),documents=str(directory['DOCUMENTS']),desktop=str(directory['DESKTOP']))
         (self.home/'.local/state/riscv-ai-reader').mkdir(parents=True,exist_ok=True)
+        self.configure_labwc(release)
         self.r.run(['systemctl','--user','daemon-reload'],label='user-units-reload')
+
+    def configure_labwc(self,release):
+        if not shutil.which('labwc'):
+            return
+        config=self.home/'.config/labwc/rc.xml'
+        before=sha(config) if config.is_file() else None
+        helper=release/'deploy/helpers/configure-gesture-shortcut.py'
+        try:
+            self.r.run(['/usr/bin/python3',helper,'--config',config,'--no-reload'],label='gesture-shortcut')
+        except InstallError as error:
+            print('labwc 快捷键配置提示：'+str(error))
+            return
+        if config.is_file() and sha(config)!=before:
+            try:
+                self.r.run(['labwc','-r'],label='reload-labwc-bindings')
+            except InstallError as error:
+                print('labwc 快捷键已写入，下次登录时生效：'+str(error))
 
     def audio(self):
         restarted=False

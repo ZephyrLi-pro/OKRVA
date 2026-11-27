@@ -84,7 +84,7 @@ class AdapterHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_system_intent(self, intent: dict[str, object], body: bytes, backend_name: str) -> None:
-        """Native intent dispatch, not an inferred success or a desktop write."""
+        """Send the planner reply or an assistant tool request through the OpenAI wire format."""
         request = json.loads(body)
         message: dict[str, object] = {"role": "assistant", "content": intent.get("content")}
         finish = "stop"
@@ -120,7 +120,7 @@ class AdapterHandler(BaseHTTPRequestHandler):
         else:
             value.update(object="chat.completion", choices=[{"index": 0, "message": message, "finish_reason": finish}])
             self._send_json(200, value)
-        LOG.info("chat route: %s; execution remains in KylinBot/MCP", route)
+        LOG.info("chat route: %s", route)
 
     def _authorized(self) -> bool:
         token_env = self.server.config.server.token_env

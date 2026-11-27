@@ -1,0 +1,16 @@
+[Unit]
+Description=Voice and gesture editing for a LibreOffice Draw document
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.okrva.Whiteboard
+Environment="XDG_RUNTIME_DIR=%t"
+Environment="DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus"
+Environment="WAYLAND_DISPLAY=wayland-0"
+Environment="SAL_USE_VCLPLUGIN=gtk3"
+ExecStart=/usr/bin/python3 -B %h/.local/lib/okrva-whiteboard/bridge.py
+TimeoutStartSec=100
+# Preserve unsaved Draw documents when only the voice bridge is stopped.
+KillMode=process
+Restart=no

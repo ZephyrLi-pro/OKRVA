@@ -665,6 +665,14 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(len(desktops),1)
         self.assertEqual(reader.calls,[])
 
+    def test_new_whiteboard_focus_aborts_inflight_desktop_gesture(self):
+        reader, dispatcher, _, desktops = self.make()
+        dispatcher.delivery_allowed = lambda: False
+        self.perform(dispatcher)
+        self.assertEqual(desktops, [])
+        self.assertIsNone(dispatcher.paused_identity)
+        self.assertFalse(dispatcher.detector.armed)
+
     def test_normal_left_right_swipes_still_work(self):
         reader, dispatcher, _, desktops = self.make()
         for index, x in enumerate([.5,.5,.5,.42,.34,.28,.4,.5,.5,.58,.66,.72,.6,.5]):

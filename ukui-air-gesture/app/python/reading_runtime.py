@@ -11,7 +11,10 @@ import threading
 import time
 from pathlib import Path
 
+from desktop_pointer_mode import DesktopPointerMode, notify_mode
 from latest_frame import LatestFrame
+from mode_switch_gesture import ModeSwitchGesture
+from whiteboard_pointer import WhiteboardPointer, foreground_active
 from reading_dispatch import ReadingDispatcher
 from reading_dbus import ReadingDBusActions
 from reading_swipe import palm_sample
@@ -64,6 +67,17 @@ def run():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
 
+    desktop_pointer = DesktopPointerMode(draw_active=foreground_active)
+    switching = threading.Event()
+
+    def pointer_context(now):
+        return None if switching.is_set() else desktop_pointer.context(now)
+
+    def delivery_allowed():
+        return not switching.is_set() and desktop_pointer.mode() == 'reading'
+
+    whiteboard = WhiteboardPointer(emit, foreground=lambda _: False,
+        desktop_context=pointer_context, focus_token=desktop_pointer.focus_token)
     activate_shared_camera()
     camera = find_real_camera_node()
     if not camera:
@@ -125,10 +139,12 @@ def run():
                         with lock:
                             counts['horizontal:'+data['direction']] += 1
                     emit(event, **data)
-                dispatcher = QueuedReadingDispatcher(actions, confirmed)
+                dispatcher = QueuedReadingDispatcher(actions, confirmed,
+                    delivery_allowed=delivery_allowed)
                 from desktop_reading import DesktopDBusActions, DesktopReadingDispatcher
                 dispatcher = DesktopReadingDispatcher(
-                    dispatcher, actions, DesktopDBusActions().show_desktop, emit)
+                    dispatcher, actions, DesktopDBusActions().show_desktop, emit,
+                    delivery_allowed=delivery_allowed)
             else:
                 dispatcher = ReadingDispatcher(actions.horizontal, emit)
             emit('model_thread_config', palm_threads=palm_threads, pose_threads=pose_threads,
@@ -141,6 +157,8 @@ def run():
                     emit('landmark_trace_started',path=trace_path,records_camera_frames=False)
                 except OSError as error:
                     emit('landmark_trace_error',error=str(error))
+            switch_gesture = ModeSwitchGesture()
+            focus_generation = 0
             sequence, last_log, last_key = 0, 0., None
             while not stopped.is_set():
                 latest = mailbox.wait_after(sequence)
@@ -153,7 +171,29 @@ def run():
                     break
                 age = time.monotonic()-timestamp
                 aspect = frame.shape[0]/frame.shape[1]
-                direction = dispatcher.process(landmarks, timestamp, aspect, age=age)
+                switch_frame, toggle = switch_gesture.step(landmarks, timestamp, aspect, handedness, age=age)
+                started_switch = switch_frame and not switching.is_set()
+                if switch_frame:
+                    switching.set()
+                else:
+                    switching.clear()
+                consumed, generation, board_reason = whiteboard.route(
+                    None if switch_frame else landmarks, timestamp, aspect, handedness)
+                if started_switch or generation != focus_generation:
+                    dispatcher.reset_tracking()
+                    focus_generation = generation
+                if toggle:
+                    try:
+                        new_mode = desktop_pointer.toggle()
+                    except (OSError, RuntimeError) as error:
+                        emit('gesture_mode_switch_error', error=str(error))
+                    else:
+                        emit('gesture_mode_switched', mode=new_mode, source='victory_gesture')
+                        threading.Thread(target=notify_mode, args=(new_mode,),
+                                         name='gesture-mode-notification', daemon=True).start()
+                direction = None
+                if not consumed and delivery_allowed():
+                    direction = dispatcher.process(landmarks, timestamp, aspect, age=age)
                 if direction:
                     counts['horizontal:'+direction] += 1
                 features = palm_sample(landmarks, aspect)
@@ -161,7 +201,9 @@ def run():
                     current_counts = dict(counts)
                 snapshot = dict(hand_present=landmarks is not None,
                     handedness=handedness, tracker_mode=mode,
-                    reading_reason=dispatcher.controller.reason,
+                    reading_reason=('正在切换手势模式' if switch_frame else
+                                    board_reason if consumed else dispatcher.controller.reason),
+                    whiteboard_input=consumed, mode_switch_input=switch_frame,
                     palm_center_x=features[0] if features else None,
                     palm_center_y=features[1] if features else None,
                     frame_time=timestamp, inference_seconds=time.monotonic()-start,
@@ -214,7 +256,11 @@ def run():
         while not stopped.wait(.015 if preview else .1):
             with lock:
                 snapshot = dict(shared['snapshot'])
-            feedback.update(snapshot)
+            whiteboard.poll()
+            if not delivery_allowed():
+                feedback.suspend()
+            else:
+                feedback.update(snapshot)
             if preview:
                 latest = mailbox.wait_after(0, timeout=0)
                 if not preview.update(latest, snapshot):
@@ -225,6 +271,7 @@ def run():
             raise RuntimeError(shared['error'])
     finally:
         stop()
+        whiteboard.close()
         feedback.close()
         capture_thread.join(timeout=3)
         infer_thread.join(timeout=3)

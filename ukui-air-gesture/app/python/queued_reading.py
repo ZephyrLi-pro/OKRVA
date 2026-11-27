@@ -6,7 +6,8 @@ from reading_dispatch import ReadingDispatcher
 
 
 class QueuedReadingDispatcher:
-    def __init__(self,reader,emit,max_age=8.,clock=time.monotonic):
+    def __init__(self,reader,emit,max_age=8.,clock=time.monotonic,delivery_allowed=lambda: True):
+        self.delivery_allowed = delivery_allowed
         self.reader,self.emit,self.max_age,self.clock=reader,emit,max_age,clock
         self.condition=threading.Condition()
         self.closed=False
@@ -65,6 +66,8 @@ class QueuedReadingDispatcher:
             try:
                 # Address the same unique owner used to choose the target.
                 # A restarted reader never receives an old session's page.
+                if not self.delivery_allowed():
+                    raise RuntimeError("Whiteboard has focus")
                 state=self.reader.goto(target,owner)
                 if (not state.get('active') or state.get('page')!=target
                         or state.get('reader_owner')!=owner):
@@ -87,7 +90,7 @@ class QueuedReadingDispatcher:
                                   direction=direction,delivery='reader_page_confirmed')
                     self.condition.notify_all()
 
-    def cancel_pending(self, wait_timeout=3.):
+    def cancel_pending(self, wait_timeout=3., *, wait=True):
         # An already sent UNO call cannot be recalled. Drop unsent targets,
         # then wait before hiding the desktop so a late Office response cannot
         # raise the presentation after the desktop action. Do not wait forever.
@@ -95,7 +98,7 @@ class QueuedReadingDispatcher:
             self.epoch += 1
             self.target = None
             self.condition.notify_all()
-            if not self.condition.wait_for(lambda:not self.inflight, timeout=wait_timeout):
+            if wait and not self.condition.wait_for(lambda:not self.inflight, timeout=wait_timeout):
                 raise RuntimeError('PPT仍在翻页，已取消返回桌面，请等待后重新做手势')
 
     def reset_tracking(self):

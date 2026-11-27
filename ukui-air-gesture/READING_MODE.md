@@ -1,6 +1,6 @@
 # 当前阅读挥手模式
 
-K1当前服务使用`AIR_GESTURE_PROFILE=reading`、`AIR_GESTURE_READING_TARGET=reader`，摄像头由`AIR_GESTURE_CAMERA`指定。手势服务与PPT阅读器独立运行，通过D-Bus交互。
+K1当前服务使用`AIR_GESTURE_PROFILE=reading`、`AIR_GESTURE_READING_TARGET=reader`，摄像头由`AIR_GESTURE_CAMERA`指定。登录后默认进入全局手势鼠标，比出 V 字手势并停约一秒，切到挥手翻页。手势服务与PPT阅读器独立运行，通过D-Bus交互。
 
 ```sh
 systemctl --user start ukui-air-gesture.service
@@ -48,3 +48,34 @@ OpenCV预处理限制为一线程，ORT手掌/姿态模型仍按各自配置运�
 诊断仅新增标量：`desktop_decision_gate`、`desktop_reset_reason/count`、`desktop_last_reset_*`保留取消原因与此前几何；`desktop_open_visible_fingers`、`desktop_open_border_mask`与`desktop_open_frame_margin`说明开掌边界，`desktop_prepared`及`desktop_preparation_feedback`说明准备状态，`desktop_open_gap_preserved`标记有限startup间隔容忍；`desktop_openness`、四指角度及`desktop_max_finger_angle`说明拳态门槛；`desktop_fist_qualification`区分strict/soft/open，`desktop_hold_samples`与`desktop_hold_strict_samples`仅计严格样本，`desktop_hold_soft_samples`记录续持帧，距离、age/gap与arming/hold秒数说明位置和时序。`reading_paused_for_desktop`及`reading_resume_gate`说明暂停和可见性恢复门槛；即时取消事件为`desktop_gesture_cancelled`。这些诊断不记录图像或原始关键点序列。
 
 这项扩展仅属于新的阅读模式。openKylin镜像内原版`ukui-air-gesture 4.24.0.0-ok1.10`的握拳动作是截图，现有legacy模式仍保持截图，未被替换。依据为本机保留的原版镜像rootfs中`gesture_classifier.py`的`_on_ptrsc_triggered()`及`gesture_actions.py`的`ptrsc()`；原版调用列表未包含返回桌面。
+
+## 前台白板的系统鼠标
+
+全局手势鼠标模式下，白板取得焦点后，先分开拇指和食指，移动食指定位，捏合后移动即可拖动，分开两指松开左键。悬停时食指尖（关键点 8）按镜像横坐标映射到桌面，纵坐标保持同向。捏合过程中锁定收拢前的食指落点，按住后按腕部与四个掌指关节的平均位移拖动，避免弯曲食指时把按下落到目标以外。悬停和拖动分别按采样时间滤波，短暂的小幅往返保持指针稳定，持续同向位移或快速移动时提高跟随速度。白板活动期间隐藏小手提示，并暂停 PPT 翻页和握拳返回桌面。从白板切到其他应用后，按全局鼠标规则继续操作。
+
+白板仅在前台时每隔约 200–250 毫秒原子更新同一用户的 `$XDG_RUNTIME_DIR/okrva-whiteboard-active`，内容为 `time.monotonic()` 的秒数，失焦、关闭时移除。服务接受最近 0.8 秒内的标记。沿用阅读服务现有相机和模型，指针设备在鼠标模式收到新鲜关键点后建立。失焦、关闭和手部采样中断超过 0.70 秒均松开左键。短暂漏检会冻结指针，重获时若掌心位置跳变超过桌面归一化距离 0.18，会先松开再定位。
+
+捏合量使用经画幅比例校正的两指尖二维距离，除以掌宽（5 到 17）与腕到中指掌指关节长度（0 到 9）两者中的较大值。充分分指（默认比率达到 0.68）后，连续两次不超过 0.48 时按下，达到 0.68 时松开。自然指向时张幅较小，连续两个不低于 0.30 的观测也能建立准备位置；此时还要比准备张幅至少收拢 0.11 且降到其 65% 以下才会进入按下确认。连续两段明确收拢时进入按下区即可落键；从稳定位置突然出现的一次低值仍需下一次紧捏观测确认。两只手使用相同的相对距离和时序判定。短时漏检不增加确认次数，保持捏合入镜时需先分指再收拢。需要校准时可在手势服务 environment 中分别设置 `AIR_GESTURE_WHITEBOARD_PINCH_PRESS` 和 `AIR_GESTURE_WHITEBOARD_PINCH_RELEASE`，满足 `0 < press < release <= 2`。设置后重启手势服务。
+
+运行时需要与白板同一用户、同一 Wayland 会话，并能在该会话的 registry 中绑定 `zwlr_virtual_pointer_manager_v1` 版本 1 或更高。Python 通过会话 socket 持久发送绝对移动、左右键和 frame 请求，关闭时确认此前的释放请求已由合成器处理。每秒至多一条 `whiteboard_pointer_sample` 记录捏合比率及此间极值、准备状态、阈值、模型手别和归一化屏幕坐标；`whiteboard_pointer_button` 单独记录按下和松开事件及原因。这些诊断不包含原始关键点或图像。此路径只依赖 Python 标准库。合成器未提供协议时，服务记录 `whiteboard_pointer_error`，可继续用实体鼠标操作白板。[Wayland 虚拟指针协议](https://github.com/swaywm/wlr-protocols/blob/master/unstable/wlr-virtual-pointer-unstable-v1.xml)
+
+部署器会从 `ukui-air-gesture/app/python/` 复制模块到 `/usr/local/share/ukui-air-gesture/python/`。为现有设备更新此功能需同步 `reading_runtime.py`、`reading_feedback.py`、`desktop_reading.py`、`queued_reading.py`、`whiteboard_pointer.py`、`pointer_filter.py`、`desktop_pointer_mode.py`、`mode_switch_gesture.py` 和 `wayland_pointer.py`，然后执行 `systemctl --user restart ukui-air-gesture.service`。已投递给阅读器的翻页请求可能仍会完成。
+
+
+## 全局手势鼠标与翻页切换
+
+K1 登录后默认开启全局手势鼠标。比出 V 字手势并停约一秒，切到挥手翻页，再按一次切回，桌面通知显示当前模式。选择在本次 Wayland 登录内生效，下一次登录恢复全局手势鼠标。
+
+- 食指移动系统光标，拇指和食指短捏、松开为左键，捏住移动手掌可拖动。
+- 在同一位置先后两次短捏可双击。两次之间需识别到手指松开，间隔须在 1.35 秒内。
+- 拇指和中指捏合触发右键。右键菜单打开后，移动食指定位，用拇指和食指捏合选中菜单项。
+- 切换到挥手翻页时，释放虚拟鼠标按键并清除待发点击，此时右挥下一页、左挥上一页。切回鼠标时清除尚未投递的翻页目标。
+
+可以在桌面终端用命令查看或切换当前模式。
+
+```sh
+python3 /usr/local/share/ukui-air-gesture/python/desktop_pointer_mode.py status
+python3 /usr/local/share/ukui-air-gesture/python/desktop_pointer_mode.py toggle
+```
+
+已有 K1 设备可在 labwc 桌面终端从仓库目录运行 `python3 deploy/helpers/configure-gesture-shortcut.py`，合并并重载快捷键配置。

@@ -28,6 +28,11 @@ class ReadingFeedback:
         self.visible = visible
         self.emit('gesture_indicator', visible=visible, delivery='requested')
 
+    def suspend(self):
+        self.last_seen = None
+        if self.visible:
+            self.close()
+
     def close(self):
         self.client.hide_icon()
         if self.visible:

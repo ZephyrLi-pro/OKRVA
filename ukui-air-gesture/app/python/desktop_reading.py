@@ -399,7 +399,9 @@ class DesktopReadingDispatcher:
     """Wrap normal navigation; pause hidden slides until an explicit reopen."""
     VISIBILITY_MAX_AGE = 2.
 
-    def __init__(self, navigation, reader, show_desktop, emit, clock=time.monotonic):
+    def __init__(self, navigation, reader, show_desktop, emit, clock=time.monotonic,
+                 delivery_allowed=lambda: True):
+        self.delivery_allowed = delivery_allowed
         self.clock = clock
         self.pause_completed_at = None
         self.resume_gate = 'not_paused'
@@ -415,6 +417,13 @@ class DesktopReadingDispatcher:
     @property
     def controller(self):
         return self.navigation.controller
+
+    def reset_tracking(self):
+        # A fresh hand is required after switching applications. Preserve
+        # the existing pause identity of a hidden presentation.
+        self.navigation.cancel_pending(wait=False)
+        self.navigation.reset_tracking()
+        self.detector.reset('whiteboard_focus_change')
 
     def _visible_after_delivery(self, state):
         if state.get('active') is not True:
@@ -469,6 +478,11 @@ class DesktopReadingDispatcher:
                     raise RuntimeError('No active presentation to leave')
                 identity = session_identity(state)
                 self.navigation.cancel_pending()
+                # Reader state and in-flight navigation may take seconds. A
+                # newly focused board must not be minimized by the old fist.
+                if not self.delivery_allowed():
+                    self.reset_tracking()
+                    return None
                 # A lost acknowledgement can follow an executed minimize request. Pause before
                 # delivery too; never navigate hidden slides on an ambiguous
                 # failure or attempt the toggle again automatically.

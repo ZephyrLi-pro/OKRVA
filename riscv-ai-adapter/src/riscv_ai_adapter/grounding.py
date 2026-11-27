@@ -386,6 +386,8 @@ class GroundedPlanner:
     """Reuse native sequential state machine; validate all arguments first."""
     def __init__(self):
         self.base=SemanticPlanner(latest_only=True)
+        from .whiteboard import WhiteboardWorkflow
+        self.whiteboard=WhiteboardWorkflow()
         from .document_workflow import DocumentWorkflow
         self.documents=DocumentWorkflow()
         from .report_cleanup import ReportCleanup
@@ -394,6 +396,8 @@ class GroundedPlanner:
         self.presentations=PresentationWorkflow()
 
     def handle(self,body,model,allowed,infer,cancelled=lambda:False,document_tasks=False,infer_presentation=None):
+        board=self.whiteboard.handle(body,model,infer,cancelled)
+        if board is not None:return board
         resumed=self.presentations.resume(body,model,allowed,infer_presentation or infer,cancelled,enabled=document_tasks)
         if resumed is not None:return resumed
         resumed=self.reports.resume(body,model,allowed,enabled=document_tasks,cancelled=cancelled)

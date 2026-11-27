@@ -102,6 +102,17 @@ class PageTargetTests(unittest.TestCase):
         r.pages[r.owner]=7;d._enqueue('left');self.idle(d)
         self.assertEqual(r.calls[-1],(':1.1',6))
 
+    def test_whiteboard_activation_drops_pending_second_page(self):
+        active = [False]
+        r,d,events = self.make(delivery_allowed=lambda: not active[0])
+        self.start(d,r)
+        d._enqueue('right')
+        active[0] = True
+        r.release.set()
+        self.idle(d)
+        self.assertEqual(r.calls,[(':1.1',14)])
+        self.assertTrue(any(e.get('error') == 'Whiteboard has focus' for e in events))
+
     def test_closed_reader_never_queues_a_page(self):
         r,d,_=self.make();r.active=False
         with self.assertRaises(RuntimeError):d._enqueue('right')

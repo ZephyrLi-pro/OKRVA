@@ -24,7 +24,7 @@ qml-module-qtquick-controls2 qml-module-qtquick-layouts qml-module-qt-labs-setti
 qml-module-qt-labs-folderlistmodel qml-module-qtquick-dialogs qml-module-qtquick-window2
 qml-module-qtquick2 qml-module-qtgraphicaleffects qml-module-qtquick-templates2
 libukui-log4qt1 libkf5windowsystem5 libkf5waylandclient5 libkf5globalaccel-bin
-libreoffice-core libreoffice-writer libreoffice-impress poppler-utils fonts-noto-cjk
+libreoffice-core libreoffice-writer libreoffice-impress libreoffice-draw libreoffice-gtk3 poppler-utils fonts-noto-cjk
 gir1.2-gtk-3.0 pipewire pipewire-pulse wireplumber pulseaudio-utils wlrctl
 wf-recorder ffmpeg v4l-utils xdg-user-dirs acl'''.split()
 
