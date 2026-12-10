@@ -1,6 +1,6 @@
-# 用语音和手势编辑 LibreOffice Draw 白板
+# 多模态交互白板
 
-在 Bianbu 应用菜单选择 **多模态白板（LibreOffice Draw）**，或在桌面终端执行：
+在 Bianbu 应用菜单选择 **多模态交互白板（LibreOffice Draw）**，或在桌面终端执行：
 
 ```sh
 ~/.local/bin/okrva-whiteboard

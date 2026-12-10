@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=多模态白板（LibreOffice Draw）
+Name=多模态交互白板（LibreOffice Draw）
 Comment=用语音和手势编辑流程图
 Icon=libreoffice-draw
 Exec="@HOME@/.local/bin/okrva-whiteboard"

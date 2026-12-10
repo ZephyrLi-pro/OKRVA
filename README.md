@@ -8,7 +8,7 @@
 | `kylinbot/` | KylinBot智能体、Gateway、原生工具执行、当前KWS/VAD辅助程序 |
 | `riscv-ai-adapter/` | 模型接口、语义规划约束、上下文、资源调度、原生Impress后台控制桥及Matcha TTS桥接 |
 | `ukui-air-gesture/` | 当前摄像头手势识别、中心复位、方向翻页、握拳返回桌面与状态反馈 |
-| `multimodal-whiteboard/` | LibreOffice Draw 原生白板、语音编辑和 ODG 保存 |
+| `multimodal-whiteboard/` | 多模态交互白板，支持手势选中、语音编辑和 ODG 保存 |
 | `system-tools/` | 当前sys/docs/ppt MCP服务：音量、应用启动、文档摘要、PPT打开与演讲备注保存及执行后校验 |
 | `asr-service/` | 当前SenseVoice ASR HTTP包装 |
 | `assets/wake/` | 当前KylinBot直接播放的固定唤醒提示音 |
@@ -19,9 +19,11 @@
 
 当前模型方案：普通对话、任务意图规划与文档要点选择使用Qwen3-0.6B-Q4_K_M；PPT演讲者备注由Qwen3-1.7B-Q4_0根据当前页标题和原生正文生成，生成3线程/预填充4线程；ASR为SenseVoice + SpacemiT EP；TTS为Matcha中英 + Vocos CPU四线程。两个LLM互斥驻留，按需阅读模型空闲60秒后卸载。当前采用的Q6 RVV优化在GGML补丁中。
 
-多模态白板从应用菜单的“多模态白板（LibreOffice Draw）”打开。操作示例见[白板使用说明](multimodal-whiteboard/README.md)。
+从应用菜单打开“多模态交互白板（LibreOffice Draw）”。操作示例见[多模态交互白板使用说明](multimodal-whiteboard/README.md)。
 
-文档与PPT演示包括三份文档独立摘要和PPT多模态操作。PPT先通过语音按名称打开，比出 V 字并停约一秒，从全局手势鼠标切到挥手翻页，再以右挥下一页、左挥上一页定位页面；语音请求“根据当前页生成一段演讲备注并保存”后，系统向原PPTX追加演讲者备注并回读校验。确认保存后，先张掌停稳，再握拳保持至桌面出现。返回桌面后暂停翻页，再次语音打开PPT建立新会话后恢复。泛指“打开PPT”只复用有效的最近真实打开记录。
+**多文档摘要**按修改时间查找近期文档，为每份文档生成独立摘要并保存到桌面。
+
+**PPT多模态操作**支持语音按名称打开演示文稿。比出 V 字并停约一秒，从全局手势鼠标切到挥手翻页，再以右挥下一页、左挥上一页定位页面；语音请求“根据当前页生成一段演讲备注并保存”后，系统向原PPTX追加演讲者备注并回读校验。确认保存后，先张掌停稳，再握拳保持至桌面出现。返回桌面后暂停翻页，再次语音打开PPT建立新会话后恢复。泛指“打开PPT”只复用有效的最近真实打开记录。
 
 语音默认单轮唤醒：每次说“你好麒麟”后提问，回答播报结束保留本轮内容并回到等待唤醒。既有性能数据见[2026-11-06固定文本概括基准](docs/reproducibility/reading-summary-16gb-20261106/README.md)，该基准不包含PPT备注写入或桌面动作；本次源码同步未重新测速。
 
