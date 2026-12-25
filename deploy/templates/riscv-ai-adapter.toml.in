@@ -39,7 +39,7 @@ acquire_timeout_seconds = 10
 priority = 50
 resource_group = "heavy_inference"
 managed = true
-environment = { SPACEMIT_Q4K_CPU_DECODE = "1", SPACEMIT_DISABLE_TCM = "0", SPACEMIT_K1_TCM_SPLIT = "1" }
+environment = { SPACEMIT_Q4K_CPU_DECODE = "1", SPACEMIT_Q6K_IME1_PREFILL = "1", SPACEMIT_DISABLE_TCM = "0", SPACEMIT_K1_TCM_SPLIT = "1" }
 command = [
   "${HOME}/.local/lib/riscv-ai-adapter/llama-q6-rvv-20261030/llama-server-tcm",
   "-m", "${HOME}/.cache/models/llm/spacemit-20261010/Qwen3-0.6B-Q4_K_M.gguf",
@@ -130,11 +130,11 @@ priority = 50
 resource_group = "heavy_inference"
 managed = true
 restart_on_failure = false
-environment = { PYTHONPATH = "@HOME@/riscv-ai-adapter/src", LD_LIBRARY_PATH = "@HOME@/.local/lib/riscv-ai-adapter/llama-q6-rvv-20261030/lib", SPACEMIT_Q4K_CPU_DECODE = "1", SPACEMIT_DISABLE_TCM = "1", SPACEMIT_K1_TCM_SPLIT = "0", SPACEMIT_PERFER_CORE_ID = "0,1,2,3", SPACEMIT_PERFER_CORE_ARCH = "a03c", OMP_PROC_BIND = "TRUE", GOMP_CPU_AFFINITY = "0 1 2 3" }
+environment = { PYTHONPATH = "@HOME@/riscv-ai-adapter/src", LD_LIBRARY_PATH = "@HOME@/.local/lib/riscv-ai-adapter/llama-q6-rvv-20261030/lib", SPACEMIT_Q4K_CPU_DECODE = "1", SPACEMIT_Q6K_IME1_DECODE = "@READING_Q6K_IME1_DECODE@", SPACEMIT_DISABLE_TCM = "1", SPACEMIT_K1_TCM_SPLIT = "0", SPACEMIT_PERFER_CORE_ID = "0,1,2,3", SPACEMIT_PERFER_CORE_ARCH = "a03c", OMP_PROC_BIND = "TRUE", GOMP_CPU_AFFINITY = "0 1 2 3" }
 command = [
   "/usr/bin/python3", "-B", "-m", "riscv_ai_adapter.model_worker",
-  "--startup-min-mib", "2048", "--runtime-min-mib", "512", "--",
-  "/usr/bin/llama-server", "-m", "@HOME@/.cache/models/llm/reading-20261102/Qwen3-1.7B-Q4_0.gguf",
+  "--startup-min-mib", "@READING_STARTUP_MIN_MIB@", "--runtime-min-mib", "512", "--",
+  "/usr/bin/llama-server", "-m", "@READING_GGUF@",
   "-t", "3", "--threads-batch", "4", "--host", "127.0.0.1", "--port", "18084",
   "--ctx-size", "3072", "--batch-size", "128", "--ubatch-size", "128",
   "--parallel", "1", "--n-gpu-layers", "0", "--no-warmup", "--repack", "--jinja",

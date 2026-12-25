@@ -69,6 +69,19 @@ using moe_gemm_kernel_quantize_def = std::function<
     size_t(size_t, const uint8_t **, const uint8_t *, const uint8_t *, float **, size_t, size_t, size_t, size_t)>;
 
 namespace ime1 {
+
+constexpr size_t q6_k_ime1_alignment = 32;
+size_t q6_k_ime1_packed_size(int64_t k, int64_t n);
+void repack_q6_k_ime1(const void * src, void * dst, int64_t k, int64_t n);
+void transpose_q8_k_4rows_ime1(void * data, int64_t k);
+void gemm_q6_k_q8_k_ime1(int64_t k, float * output, size_t stride, const void * weights,
+                         const void * activations, int64_t m, int64_t n);
+
+size_t q6_k_ime1_decode_packed_size(int64_t k, int64_t n);
+void repack_q6_k_ime1_decode(const void * src, void * dst, int64_t k, int64_t n);
+void gemv_q6_k_q8_k_ime1(int64_t k, float * output, const void * weights,
+                        const void * activations, int64_t n);
+
 // Original Q4_K subblock parameters: w = d*(q-8) + m.
 // Keep fp32 scale/offset and the existing IME1 16-row nibble interleave.
 struct block_q4_k_x16 {

@@ -18,8 +18,62 @@
 
 #include "repack.h"
 
+#if defined(RISCV64_SPACEMIT_IME1)
+#    include "spacemit/ime_env.h"
+#    include "spacemit/ime_kernels.h"
+#    include <cstdlib>
+#    include <string_view>
+#endif
+
 #if defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Woverlength-strings"
+#endif
+
+#if defined(RISCV64_SPACEMIT_IME1)
+static bool q6_k_ime1_has_prefill_weights(const ggml_tensor * t) {
+    static const bool enabled = [] {
+        const char * env = std::getenv("SPACEMIT_Q6K_IME1_PREFILL");
+        return env && std::strcmp(env, "1") == 0;
+    }();
+    if (!enabled || !ggml::cpu::riscv64_spacemit::global_spine_env_info.use_ime1 ||
+        t->type != GGML_TYPE_Q6_K || t->view_src || ggml_n_dims(t) != 2 ||
+        !ggml_is_contiguous(t) || t->ne[0] % QK_K != 0 || t->ne[1] % 16 != 0) {
+        return false;
+    }
+
+    // Use the multi-row layout for the validated layer projections.
+    const std::string_view name(t->name);
+    constexpr std::string_view attn_v = ".attn_v.weight";
+    constexpr std::string_view ffn_down = ".ffn_down.weight";
+    const auto has_suffix = [name](std::string_view suffix) {
+        return name.size() >= suffix.size() && name.substr(name.size() - suffix.size()) == suffix;
+    };
+    return name.substr(0, 4) == "blk." && (has_suffix(attn_v) || has_suffix(ffn_down));
+}
+
+static bool q6_k_ime1_has_decode_weights(const ggml_tensor * t) {
+    static const bool enabled = [] {
+        const char * env = std::getenv("SPACEMIT_Q6K_IME1_DECODE");
+        return env && std::strcmp(env, "1") == 0;
+    }();
+    if (!enabled || !ggml::cpu::riscv64_spacemit::global_spine_env_info.use_ime1 ||
+        __riscv_vlenb() != 32 || t->type != GGML_TYPE_Q6_K || t->view_src ||
+        ggml_n_dims(t) != 2 || !ggml_is_contiguous(t) ||
+        t->ne[0] <= 0 || t->ne[0] % QK_K != 0 || t->ne[1] <= 0 || t->ne[1] % 16 != 0) {
+        return false;
+    }
+
+    const std::string_view name(t->name);
+    return name == "token_embd.weight" || name == "output.weight";
+}
+
+static size_t q6_k_ime1_extra_weights_offset(const ggml_tensor * t) {
+    return GGML_PAD(ggml_nbytes(t), spacemit_kernels::ime1::q6_k_ime1_alignment);
+}
+
+static void * q6_k_ime1_extra_weights(const ggml_tensor * t) {
+    return static_cast<char *>(t->data) + q6_k_ime1_extra_weights_offset(t);
+}
 #endif
 
 #define UNUSED GGML_UNUSED
@@ -4279,7 +4333,8 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
                                    int64_t               src0_start,
                                    int64_t               src0_end,
                                    int64_t               src1_start,
-                                   int64_t               src1_end) {
+                                   int64_t               src1_end,
+                                   [[maybe_unused]] bool use_q6_k_ime1) {
         const ggml_tensor * src0 = op->src[0];
         const ggml_tensor * src1 = op->src[1];
         ggml_tensor *       dst  = op;
@@ -4310,13 +4365,38 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
 
         GGML_ASSERT(src1_ptr + src1_col_stride * nrows <= (const char *) params->wdata + params->wsize);
 
-        // If there are more than three rows in src1, use gemm; otherwise, use gemv.
-        if (nrows > 3) {
-            gemm<BLOC_TYPE, INTER_SIZE, NB_COLS, PARAM_TYPE>(ne00, (float *) (dst_ptr) + src0_start, nb1 / nb0,
-                                                             src0_ptr + src0_start * nb01, src1_ptr,
-                                                             nrows - (nrows % 4), ncols);
+#if defined(RISCV64_SPACEMIT_IME1)
+        if constexpr (std::is_same_v<BLOC_TYPE, block_q6_K> && INTER_SIZE == 1 && NB_COLS == 16) {
+            if (ne11 == 1 && ne12 == 1 && q6_k_ime1_has_decode_weights(src0)) {
+                const auto * weights = static_cast<const char *>(q6_k_ime1_extra_weights(src0));
+                const size_t offset = spacemit_kernels::ime1::q6_k_ime1_decode_packed_size(ne00, src0_start);
+                spacemit_kernels::ime1::gemv_q6_k_q8_k_ime1(
+                    ne00, reinterpret_cast<float *>(dst_ptr) + src0_start, weights + offset, src1_ptr, ncols);
+                return;
+            }
         }
-        for (int iter = nrows - (nrows % 4); iter < nrows; iter++) {
+#endif
+
+        const int64_t gemm_rows = nrows - nrows % 4;
+        if (gemm_rows > 0) {
+#if defined(RISCV64_SPACEMIT_IME1)
+            if (use_q6_k_ime1) {
+                const auto * weights = static_cast<const char *>(q6_k_ime1_extra_weights(src0));
+                const size_t offset = spacemit_kernels::ime1::q6_k_ime1_packed_size(ne00, src0_start);
+                spacemit_kernels::ime1::gemm_q6_k_q8_k_ime1(
+                    ne00, reinterpret_cast<float *>(dst_ptr) + src0_start, nb1 / nb0,
+                    weights + offset, src1_ptr, gemm_rows, ncols);
+            } else
+#endif
+            {
+                gemm<BLOC_TYPE, INTER_SIZE, NB_COLS, PARAM_TYPE>(
+                    ne00, reinterpret_cast<float *>(dst_ptr) + src0_start, nb1 / nb0,
+                    src0_ptr + src0_start * nb01, src1_ptr, gemm_rows, ncols);
+            }
+        }
+
+        // Keep tail rows on the original GEMV path.
+        for (int iter = gemm_rows; iter < nrows; iter++) {
             gemv<BLOC_TYPE, INTER_SIZE, NB_COLS, PARAM_TYPE>(ne00, (float *) (dst_ptr + (iter * nb1)) + src0_start,
                                                              ne01, src0_ptr + src0_start * nb01,
                                                              src1_ptr + (src1_col_stride * iter), 1 /* nrows */, ncols);
@@ -4361,6 +4441,14 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
 
         assert(params->wsize >= nbw2 * ne12);
 
+        bool use_q6_k_ime1 = false;
+#if defined(RISCV64_SPACEMIT_IME1)
+        if constexpr (std::is_same_v<BLOC_TYPE, block_q6_K> && INTER_SIZE == 1 && NB_COLS == 16) {
+            use_q6_k_ime1 = ne11 >= 4 && ne12 == 1 &&
+                            ggml_is_contiguous(src1) && q6_k_ime1_has_prefill_weights(src0);
+        }
+#endif
+
         const ggml_from_float_t from_float = ggml_get_type_traits_cpu(PARAM_TYPE)->from_float;
 
         // INFO: Quantization is done in planes to avoid extra complexity in chunking.
@@ -4371,8 +4459,13 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
             char * wdata_ptr = wdata + i12 * nbw2;
 
             for (int64_t i11 = ith * 4; i11 < ne11 - ne11 % 4; i11 += nth * 4) {
-                ggml_quantize_mat_t<INTER_SIZE, PARAM_TYPE>((float *) (data_ptr + i11 * nb11),
-                                                            (void *) (wdata_ptr + i11 * nbw1), 4, ne10);
+                void * packed = wdata_ptr + i11 * nbw1;
+                ggml_quantize_mat_t<INTER_SIZE, PARAM_TYPE>((float *) (data_ptr + i11 * nb11), packed, 4, ne10);
+#if defined(RISCV64_SPACEMIT_IME1)
+                if (use_q6_k_ime1) {
+                    spacemit_kernels::ime1::transpose_q8_k_4rows_ime1(packed, ne10);
+                }
+#endif
             }
 
             const int64_t i11_processed = ne11 - ne11 % 4;
@@ -4450,7 +4543,7 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
                 continue;
             }
 
-            forward_mul_mat_one_chunk(params, dst, src0_start, src0_end, src1_start, src1_end);
+            forward_mul_mat_one_chunk(params, dst, src0_start, src0_end, src1_start, src1_end, use_q6_k_ime1);
 
             current_chunk = ggml_threadpool_chunk_add(params->threadpool, 1);
         }
@@ -4592,7 +4685,21 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
     int repack(struct ggml_tensor * t, const void * data, size_t data_size) override {
         GGML_LOG_DEBUG("%s: repack tensor %s with %s_%dx%d\n", __func__, t->name, ggml_type_name(t->type),
                        (int) NB_COLS, (int) INTER_SIZE);
-        return ggml::cpu::repack::repack<BLOC_TYPE, INTER_SIZE, NB_COLS>(t, data, data_size);
+        const int result = ggml::cpu::repack::repack<BLOC_TYPE, INTER_SIZE, NB_COLS>(t, data, data_size);
+#if defined(RISCV64_SPACEMIT_IME1)
+        if constexpr (std::is_same_v<BLOC_TYPE, block_q6_K> && INTER_SIZE == 1 && NB_COLS == 16) {
+            if (result == 0 && q6_k_ime1_has_decode_weights(t)) {
+                spacemit_kernels::ime1::repack_q6_k_ime1_decode(
+                    data, q6_k_ime1_extra_weights(t), t->ne[0], t->ne[1]);
+                GGML_LOG_INFO("%s: IME1 Q6_K decode weights for %s\n", __func__, t->name);
+            }
+            if (result == 0 && q6_k_ime1_has_prefill_weights(t)) {
+                spacemit_kernels::ime1::repack_q6_k_ime1(
+                    data, q6_k_ime1_extra_weights(t), t->ne[0], t->ne[1]);
+            }
+        }
+#endif
+        return result;
     }
 };
 
@@ -4903,6 +5010,20 @@ class extra_buffer_type : ggml::cpu::extra_buffer_type {
 };
 }  // namespace ggml::cpu::repack
 
+#if defined(RISCV64_SPACEMIT_IME1)
+static size_t ggml_backend_cpu_repack_get_alloc_size(ggml_backend_buffer_type_t, const ggml_tensor * tensor) {
+    if (q6_k_ime1_has_decode_weights(tensor)) {
+        return q6_k_ime1_extra_weights_offset(tensor) +
+               spacemit_kernels::ime1::q6_k_ime1_decode_packed_size(tensor->ne[0], tensor->ne[1]);
+    }
+    if (q6_k_ime1_has_prefill_weights(tensor)) {
+        return q6_k_ime1_extra_weights_offset(tensor) +
+               spacemit_kernels::ime1::q6_k_ime1_packed_size(tensor->ne[0], tensor->ne[1]);
+    }
+    return ggml_nbytes(tensor);
+}
+#endif
+
 ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type(void) {
     static struct ggml_backend_buffer_type ggml_backend_cpu_buffer_type_repack = {
         /* .iface    = */ {
@@ -4910,7 +5031,11 @@ ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type(void) {
                            /* .alloc_buffer     = */ ggml_backend_cpu_repack_buffer_type_alloc_buffer,
                            /* .get_alignment    = */ ggml_backend_cpu_repack_buffer_type_get_alignment,
                            /* .get_max_size     = */ nullptr,  // defaults to SIZE_MAX
-                           /* .get_alloc_size   = */ nullptr,  // defaults to ggml_nbytes
+#if defined(RISCV64_SPACEMIT_IME1)
+                           /* .get_alloc_size   = */ ggml_backend_cpu_repack_get_alloc_size,
+#else
+                           /* .get_alloc_size   = */ nullptr,
+#endif
                            /* .is_host          = */ nullptr,
                            },
         /* .device  = */ ggml_backend_reg_dev_get(ggml_backend_cpu_reg(), 0),

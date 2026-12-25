@@ -4,11 +4,17 @@
 
 | 子目录 | 当前内容 |
 |---|---|
-| `spacemit-llama/` | Q4_K精度修复、IME预填充/CPU逐token生成、K1 TCM分配修复、Q6 RVV点积与16路重排快路径 |
+| `spacemit-llama/` | Q4_K精度修复、IME预填充/CPU逐token生成、K1 TCM分配修复、Q6 RVV点积与16路重排快路径、Q6_K IME1 多行预填充和单 token 词表投影 |
 | `spacemit-tts/` | 当前Matcha CPU服务需要的构建桥接、缓存路径、线程等待及文本归一化适配 |
 
 各目录的`overrides/`是修改后的完整文件，供评审阅读；`.patch`用于应用到`source-manifest.json`指定的第三方基线，清单保留修改前/后的哈希。应用程序会直接检查下载的基线文件，无需在仓库中保存旧文件。
 
 用户算子优化中，当前采用的是第1项Q6_K宽乘加点积和第17项Q6_K 16x1 GEMV/GEMM重排快路径，已合并到`spacemit-llama/current-runtime.patch`及其完整源码。其余独立分支不属于当前运行方案，保留在作者自己的llama.cpp算子仓库，不复制到本仓库。
+
+K1 可通过模型进程环境变量 `SPACEMIT_Q6K_IME1_PREFILL=1` 启用 Q6_K 多行预填充。该路径覆盖 `attn_v` 和 `ffn_down`，每个完整的 4 行块使用 IME1，最后不足 4 行的部分沿用 RVV。在 K1 四线程、1.6 GHz、关闭 TCM 的对照中，Qwen3-0.6B-Q4_K_M 的 PP128 从 29.36 提升至 34.02 token/s（+15.85%），末位置的输出分数逐位一致。在 K1 的 CPU 1–3 三线程复测中，分开处理完整块和尾行后，PP127 从 25.19 提升至 29.21 token/s（+15.98%）。 在每 16 行内连续复用同一权重块后，K1 四线程开启 TCM 的 PP128 从 30.61 提升至 31.59 token/s（+3.20%）。
+
+在相同主模型上开启四线程与 TCM，用 llama-server 流式请求输入 128 个 token、生成 32 个 token。启用整套 Q6_K IME1 优化后，平均预填充吞吐从 29.38 提升至 37.31 token/s，首 token 从 4.39 秒缩短至 3.44 秒，完整请求从 10.68 秒缩短至 9.21 秒。阅读模型的两轮服务请求总耗时变化方向相反，Q/K/V 融合按需启用。
+
+Qwen3-1.7B 阅读后端默认使用 IME1 加速 Q6_K 单 token 词表投影。K1 交替对照中，TG128 从 2.179 提升至 2.239 token/s（+2.74%），生成序列一致。内存开销及关闭方式见[复现说明](../docs/REPRODUCE.md#qwen3-17b-ime1-词表投影)。
 
 `spacemit-llama/tests`验证当前布局、精度、生命周期和Q6性能；测试是当前实现的验证代码。构建与应用步骤见[复现说明](../docs/REPRODUCE.md)。

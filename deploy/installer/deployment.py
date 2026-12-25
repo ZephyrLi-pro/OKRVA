@@ -11,6 +11,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import tempfile
 import tomllib
 
 from common import InstallError,atomic_write,copy_file,install_model,json_write,sha,unpack_zip
@@ -152,6 +153,32 @@ class Deployment:
             destination.parent.mkdir(parents=True,exist_ok=True);p.save(destination)
         return destination
 
+    def prepare_reading_model(self, source: Path, source_sha256: str) -> Path:
+        fused_dir = source.parent / f'qkv-{source_sha256[:16]}'
+        fused = fused_dir / source.name
+        receipt = fused_dir / 'model.sha256'
+        try:
+            if fused_dir.exists():
+                if fused.is_file() and receipt.is_file() and receipt.read_text().strip() == sha(fused):
+                    return fused
+                raise InstallError(f'融合模型缓存校验失败 {fused}')
+            gguf_python = self.b.fetch_source('llama') / 'gguf-py'
+            env = dict(os.environ, PYTHONPATH=str(gguf_python))
+            with tempfile.TemporaryDirectory(prefix='.reading-qkv-', dir=source.parent) as tmp:
+                staging = Path(tmp) / 'model'
+                staging.mkdir()
+                candidate = staging / source.name
+                self.r.run(
+                    ['python3', self.c.repo / 'tools/fuse_qwen3_qkv.py', source, candidate],
+                    env=env, label='fuse-reading-qkv',
+                )
+                (staging / receipt.name).write_text(sha(candidate) + '\n')
+                staging.rename(fused_dir)
+            return fused
+        except (InstallError, OSError) as error:
+            print(f'阅读模型采用原始 GGUF，{error}')
+            return source
+
     def install(self):
         office=check_libreoffice(self.home,getattr(self.c,'libreoffice_launcher',None),getattr(self.c,'impress_pipe',None))
         check_existing(self.home)
@@ -206,10 +233,14 @@ class Deployment:
             if Path(device).exists():self.r.run(['sudo','setfacl','-m',f'u:{os.getuid()}:rw',device],label='device-access')
 
         # Models, libraries and native bindings have explicit installation maps.
+        reading_model = None
+        fuse_reading_qkv = os.environ.get("OKRVA_READING_QKV") == "1"
         for item in assets.models:
             if item['role']=='gesture-opencv-ort':continue
             dest=Path(item['path'].replace('@HOME@',str(self.home)))
             install_model(assets.assets/item['role']/item['filename'],dest,item['sha256'])
+            if fuse_reading_qkv and item['role'] == 'reading-summary' and dest.name == 'Qwen3-1.7B-Q4_0.gguf':
+                reading_model = self.prepare_reading_model(dest, item['sha256'])
         tts_share=self.home/'.local/share/riscv-ai-adapter/tts-matcha-20261016'
         for name,expected in FSTS.items():install_model(assets.assets/'tts-fst'/name,tts_share/'models/tts/text_norm/v1/zh'/name,expected)
         pinyin=self.b.fetch_source('cpp-pinyin')/'res'
@@ -242,11 +273,11 @@ class Deployment:
         self.copy_user(source/'deploy/helpers/open-whiteboard.sh',self.home/'.local/bin/okrva-whiteboard',0o755)
         self.copy_user(source/'deploy/helpers/start-smallk.sh',self.home/'.local/bin/okrva-smallk',0o755)
         self.copy_user(source/'deploy/helpers/record-k1.sh',self.home/'record-k1.sh',0o755)
-        self.configure(release,discover_camera(self.c.camera))
+        self.configure(release, discover_camera(self.c.camera), reading_model)
         self.state.update(source_revision=revision,files=self.files,links={alias:str(release/component) for alias,component in links.items()})
         json_write(self.home/'.local/state/okrva-installer/installed.json',self.state)
 
-    def configure(self,release,camera):
+    def configure(self,release,camera,reading_model=None):
         directory=user_directories(self.home)
         for p in directory.values():p.mkdir(parents=True,exist_ok=True)
         p=self.home/'.local/state/okrva-installer/credentials.json'
@@ -259,7 +290,14 @@ class Deployment:
         bot=render_bot(bot_template,self.home,self.c.runtime,
             directory['DOCUMENTS'],directory['DESKTOP'],credentials['asr_token'],credentials['gateway_token'])
         self.managed(self.home/'.kylinbot/config.toml',bot,0o600)
-        adapter=(release/'deploy/templates/riscv-ai-adapter.toml.in').read_text().replace('@HOME@',toml_text(self.home))
+        adapter = (release/'deploy/templates/riscv-ai-adapter.toml.in').read_text()
+        default_reading = self.home/'.cache/models/llm/reading-20261102/Qwen3-1.7B-Q4_0.gguf'
+        adapter = adapter.replace('@HOME@', toml_text(self.home))
+        adapter = adapter.replace('@READING_GGUF@', toml_text(reading_model or default_reading))
+        ime1_decode = os.environ.get("OKRVA_READING_Q6K_IME1_DECODE", "1") == "1"
+        adapter = adapter.replace('@READING_Q6K_IME1_DECODE@', "1" if ime1_decode else "0")
+        # The expanded Q6_K output weights add about 318 MiB for the reading model.
+        adapter = adapter.replace('@READING_STARTUP_MIN_MIB@', "2368" if ime1_decode else "2048")
         tomllib.loads(adapter);self.managed(self.home/'.config/riscv-ai-adapter/config.toml',adapter,0o600)
         self.managed(self.home/'.config/kylinbot-asr/env','KYLINBOT_ASR_TOKEN='+credentials['asr_token']+'\n',0o600)
         ini=configparser.ConfigParser(interpolation=None);ini.optionxform=str

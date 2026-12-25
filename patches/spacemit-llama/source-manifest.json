@@ -10,12 +10,12 @@
     {
       "path": "ggml/src/ggml-cpu/spacemit/ime1_kernels.cpp",
       "before_sha256": "ea1170753bdaca75d629001d7e820ec315bbd54511c37d1ed4c9347eda67bc46",
-      "after_sha256": "84a045ac8cd2458260d14e95109ff0dd6598ce35ea8336cccee254991634e110"
+      "after_sha256": "2ed930c4bb20ac8ea1f04bf23a13d50c60e4e993e03f914453b06907d9ecbb8f"
     },
     {
       "path": "ggml/src/ggml-cpu/spacemit/ime_kernels.h",
       "before_sha256": "84da9984cab8de6430cb99088a1ae85443678e98f99ab09b050804f907deabb2",
-      "after_sha256": "a7d3c155d3ffba6ef325e5a9bf782bec39046822bd6d033de688ae36db2ee7fe"
+      "after_sha256": "7e5c6273b144df187b90987490a68c768b34ced77fb2c7c3fb6a1a4f83d03161"
     },
     {
       "path": "ggml/src/ggml-cpu/spacemit/repack.cpp",
@@ -40,7 +40,7 @@
     {
       "path": "ggml/src/ggml-cpu/repack.cpp",
       "before_sha256": "b3a1d6953fc61f2a4088337384166fb5102db617afe37a4b92f7cf07992a9f8a",
-      "after_sha256": "6ca69027f9e455dc026a5c9a56b9c1774cb57546888366527b77c70ab5a60d39"
+      "after_sha256": "5b99149b1fd371527be7537f814c8e6dd76af71e67af5780c1a16c5412e73c7a"
     },
     {
       "path": "ggml/src/ggml-cpu/repack.h",

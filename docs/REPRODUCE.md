@@ -47,6 +47,23 @@ python3 tools/fetch_vendor.py asr /your/work/model-zoo-asr
 
 按该vendor的RISC-V README构建Python绑定，向`sensevoice_server.py`提供绑定的PYTHONPATH和SpacemiT ORT库。正式参数参考`deploy/systemd/kylinbot-asr-sensevoice.service`。ASR bearer token由本机新建的环境文件提供，并与客户端设置保持一致；本方案不包含旧token。
 
+### 可选的 Qwen3-1.7B Q/K/V 融合
+
+对单文件 Qwen3-1.7B-Q4_0 阅读模型，可以生成一份融合 Q/K/V 权重的 GGUF。新文件保留原量化权重，llama.cpp 使用已有的融合投影入口，使同层 Q/K/V 共用一次激活量化。在已安装 NumPy 的环境中，使用上面下载的 llama.cpp 源码提供的 GGUF 工具。
+
+```sh
+PYTHONPATH=/your/work/vendor-llama/gguf-py python3 tools/fuse_qwen3_qkv.py \
+    /path/to/Qwen3-1.7B-Q4_0.gguf /path/to/Qwen3-1.7B-Q4_0-qkv.gguf
+```
+
+通过 `OKRVA_READING_QKV=1 ./install.sh` 可在安装时生成并校验融合文件，再将配置中的 `@READING_GGUF@` 指向该文件。默认使用原始阅读 GGUF。手动配置时使用生成文件的绝对路径。K1 在 CPU 1–3 上使用三线程、1.6 GHz，关闭 TCM。两组交替对照的 PP128 平均吞吐从 18.61 提升至 18.77 token/s（+0.85%），两组 128-token 输入的末位置分数逐位一致。
+
+### Qwen3-1.7B IME1 词表投影
+
+1.7B 阅读后端默认启用 Q6_K 的 IME1 单 token 词表投影，启动前要求至少 2368 MiB 可用内存。该路径保留原 RVV 权重布局，并为 IME1 额外保存约 318 MiB 的展开权重。通过 `OKRVA_READING_Q6K_IME1_DECODE=0 ./install.sh` 可关闭。手动关闭时，在阅读后端配置中设置 `SPACEMIT_Q6K_IME1_DECODE=0`，将 `--startup-min-mib` 恢复为 2048。
+
+K1 在 1.6 GHz、三线程生成、关闭 TCM 时，同一进程交替生成 128 个 token 的平均吞吐从 2.179 提升至 2.239 token/s（+2.74%），两轮分别提升 +3.77% 和 +1.67%，生成序列、首尾分数一致。
+
 ## 3. 构建本项目
 
 - Adapter：`python3 -m pip install ./riscv-ai-adapter`，或在隔离venv中安装。核心是Python标准库；LibreOffice Impress控制桥另用系统`python3-uno`、D-Bus等。
