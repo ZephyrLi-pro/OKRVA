@@ -1,50 +1,42 @@
-# 面向IRSC-V的多模态智能终端系统
+# 面向 RISC-V 的多模态智能终端系统
 
-本仓库保存当前在进迭时空K1 / Bianbu 2.3.5 LXQt上调通的方案源码。各组件独立放在根目录，运行配置保留当前生效的设置。
+OKRVA 是我们面向 RISC-V 平台开发的端侧多模态智能终端系统。项目以进迭时空 K1 和 Bianbu 桌面为基础，将语言模型、语音和视觉感知、应用工具接到同一台设备上。用户可以用自然语言交代任务，系统在本地完成理解、规划、执行和反馈。
 
-| 目录 | 当前用途 |
-|---|---|
-| `kylin-aiassistant-lite/` | 小K原生文本/语音界面、文档读取、单轮语音唤醒、流式播报 |
-| `kylinbot/` | KylinBot智能体、Gateway、原生工具执行、当前KWS/VAD辅助程序 |
-| `riscv-ai-adapter/` | 模型接口、语义规划约束、上下文、资源调度、原生Impress后台控制桥及Matcha TTS桥接 |
-| `ukui-air-gesture/` | 当前摄像头手势识别、中心复位、方向翻页、握拳返回桌面与状态反馈 |
-| `multimodal-whiteboard/` | 多模态交互白板，支持手势选中、语音编辑和 ODG 保存 |
-| `system-tools/` | 当前sys/docs/ppt MCP服务：音量、应用启动、文档摘要、PPT打开与演讲备注保存及执行后校验 |
-| `asr-service/` | 当前SenseVoice ASR HTTP包装 |
-| `assets/wake/` | 当前KylinBot直接播放的固定唤醒提示音 |
-| `patches/` | 当前使用的SpacemiT GGML和TTS修改补丁、修改后完整源码及测试 |
-| `deploy/` | 这台K1当前生效的一套服务配置和脱敏应用配置 |
-| `dependencies/` | 当前方案的外部依赖、模型来源/校验值、组件源码基线 |
-| `licenses/` | 原项目许可证、版权和第三方来源说明 |
+## 系统能力
 
-当前模型方案：普通对话、任务意图规划与文档要点选择使用Qwen3-0.6B-Q4_K_M；PPT演讲者备注由Qwen3-1.7B-Q4_0根据当前页标题和原生正文生成，生成3线程/预填充4线程；ASR为SenseVoice + SpacemiT EP；TTS为Matcha中英 + Vocos CPU四线程。两个LLM互斥驻留，按需阅读模型空闲60秒后卸载。当前采用的Q6 RVV优化在GGML补丁中。
+- **多步骤 Agent 任务。** Agent 根据用户目标拆解任务，依次调用已接入的系统和应用工具。各步骤共享任务状态，后续操作根据前一步的结果和工具回执推进，最后反馈实际完成情况。
+- **结合应用状态执行。** 当前会话、页面和选中的对象可以成为任务上下文。系统在执行前核对工具参数和操作目标，执行后读取结果，让多步操作围绕同一个目标推进。
+- **多模态交互。** 用户可以用文字或语音表达意图，手势服务既能独立发出桌面控制动作，也能与语音配合指明操作对象。后续方向是把隔空手势扩展到更多应用，让用户在多步骤任务中用手势指向、选择和确认，并用语言说明要做什么。
+- **端侧运行与能力扩展。** 模型推理、语音和视觉感知、工具执行均在设备本地完成。模型服务统一调度计算和内存资源，新增的系统或应用能力可以通过 MCP 接入，供 Agent 在任务中调用。
 
-从应用菜单打开“多模态交互白板（LibreOffice Draw）”。操作示例见[多模态交互白板使用说明](multimodal-whiteboard/README.md)。
+## 系统架构
 
-**多文档摘要**按修改时间查找近期文档，为每份文档生成独立摘要并保存到桌面。
+![系统总体架构图（方案书图 1）](docs/images/system-architecture.png)
 
-**PPT多模态操作**支持语音按名称打开演示文稿。比出 V 字并停约一秒，从全局手势鼠标切到挥手翻页，再以右挥下一页、左挥上一页定位页面；语音请求“根据当前页生成一段演讲备注并保存”后，系统向原PPTX追加演讲者备注并回读校验。确认保存后，先张掌停稳，再握拳保持至桌面出现。返回桌面后暂停翻页，再次语音打开PPT建立新会话后恢复。泛指“打开PPT”只复用有效的最近真实打开记录。
+| 层次 | 职责 |
+| --- | --- |
+| 多模态交互层 | 小 K Lite 提供文本和语音入口。语音服务负责唤醒、端点检测和识别，独立视觉手势服务识别动作并管理交互状态。 |
+| 智能体决策层 | KylinBot 管理会话、理解意图并规划任务，通过 RISC-V AI Adapter 请求模型推理，通过 MCP 调用本地工具。 |
+| 模型服务与资源调度层 | RISC-V AI Adapter 统一接入语言模型和语音合成后端，管理模型路由、资源准入、并发和模型生命周期。 |
+| 系统能力执行层 | 本地 MCP 工具封装操作系统、文档和桌面应用的能力。应用桥接读取页面、会话和选区等状态，执行前核对操作目标，执行后回传结果。 |
+| 推理计算层 | llama.cpp / GGML 承载本地语言模型，ONNX Runtime 支撑语音和视觉感知，Matcha 和 Vocos 提供语音合成。 |
+| 基础软硬件平台 | 系统运行于进迭时空 K1，使用 Bianbu Linux 和 LXQt Wayland 桌面，发挥 RVV、IME 和 TCM 的计算及存储能力。 |
 
-语音默认单轮唤醒：每次说“你好麒麟”后提问，回答播报结束保留本轮内容并回到等待唤醒。既有性能数据见[2026-11-06固定文本概括基准](docs/reproducibility/reading-summary-16gb-20261106/README.md)，该基准不包含PPT备注写入或桌面动作；本次源码同步未重新测速。
-
-仓库保留当前实现所需的完整组件源码、构建工具、测试、许可证和说明。备份、修改前源码副本、整理快照、历史试验配置、未采用的算子分支、模型权重、安装包、密钥和用户数据不纳入当前提交。
-
-在同款K1 / Bianbu 2.3.5新设备上，须先准备可执行的**LibreOffice 24.8或以上RISC-V运行环境及启动器**，再在桌面终端安装。安装器检查该前置，不会自动下载或替换这套LibreOffice；准备、检查和自定义启动器方法见[LibreOffice运行前提](deploy/INSTALL.md#libreoffice-248运行前提)。
+## 获取源码
 
 ```bash
 git clone https://github.com/ZephyrLi-pro/OKRVA.git
 cd OKRVA
-./install.sh
 ```
 
-上述LibreOffice前置满足后，脚本准备其余依赖和模型、构建组件、生成本机配置并启动检查。详细条件、选项及分阶段命令见[联网构建安装说明](deploy/INSTALL.md)。可先执行 `./install.sh --dry-run` 查看计划；它不等于运行环境检查通过。
+## 开发文档
 
-阅读说明：
+- [设备部署与安装选项](deploy/INSTALL.md)
+- [组件与接口](docs/SOFTWARE_STACK.md)
+- [模型服务与调度](riscv-ai-adapter/README.md)
+- [本地 MCP 工具](system-tools/README.md)
+- [源码构建与部署](docs/REPRODUCE.md)
+- [仓库目录与外部依赖](docs/SUBMISSION_SCOPE.md)
+- [许可证与第三方来源](licenses/README.md)
 
-- [软件栈和调用关系](docs/SOFTWARE_STACK.md)
-- [K1构建与部署](docs/REPRODUCE.md)
-- [当前方案范围](docs/SUBMISSION_SCOPE.md)
-- [验证方式与现有限制](docs/VALIDATION_AND_LIMITS.md)
-- [后端修改说明](patches/README.md)
-
-源码校验：`python3 tools/verify_bundle.py`。安装入口按固定版本准备模型与外部运行库；来源和校验记录见[依赖说明](dependencies/README.md)与[安装锁定清单](deploy/installer/lock.json)。
+运行 `python3 tools/verify_bundle.py` 检查源码包文件及 SHA256。
